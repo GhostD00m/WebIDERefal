@@ -1,0 +1,517 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <title>Refal WebIDE</title>
+    <style>
+        body { font-family: 'Segoe UI', sans-serif; margin: 0; padding: 0; background-color: #1e1e1e; color: #d4d4d4; }
+        .screen { display: none; height: 100vh; }
+        .active-screen { display: flex; flex-direction: column; }
+        #auth-screen { justify-content: center; align-items: center; background: #2d2d2d; }
+        .auth-box { background: #1e1e1e; padding: 30px; border-radius: 8px; width: 300px; display: flex; flex-direction: column; gap: 15px;}
+        .auth-box input { padding: 10px; background: #3c3c3c; border: 1px solid #555; color: white; border-radius: 4px;}
+        .auth-box button { padding: 10px; background: #0e639c; color: white; border: none; cursor: pointer; }
+        #projects-screen { padding: 50px; overflow-y: auto;}
+        .project-card { background: #2d2d2d; padding: 20px; margin-bottom: 10px; border-radius: 5px; cursor: pointer; display: flex; justify-content: space-between; align-items: center; }
+        .project-card:hover { background: #3d3d3d; }
+
+        .role-badge { margin-left: 10px; font-size: 12px; background: #444; padding: 3px 8px; border-radius: 10px; color: #aaa; }
+        .role-badge.owner { background: #0e639c; color: white; }
+        .role-badge.editor { background: #4caf50; color: white; }
+        .role-badge.viewer { background: #f44336; color: white; }
+        .role-badge.success { background: #4caf50; color: white;}
+        .role-badge.error { background: #f44336; color: white;}
+
+        .top-bar { height: 50px; background: #333; display: flex; align-items: center; padding: 0 20px; justify-content: space-between; }
+        .ide-body { display: flex; flex: 1; height: calc(100vh - 50px); }
+        .sidebar { width: 250px; background: #252526; padding: 10px; overflow-y: auto; border-right: 1px solid #444; }
+        .editor-area { flex: 1; display: flex; flex-direction: column; }
+        textarea#code-editor { flex: 1; background: #1e1e1e; color: #d4d4d4; font-family: monospace; font-size: 16px; border: none; padding: 20px; resize: none; outline: none; }
+        .tree-item { cursor: pointer; padding: 5px; display: flex; align-items: center; }
+        .tree-item:hover { background: #37373d; }
+        .tree-item.selected { background: #094771; }
+        #context-menu { display: none; position: absolute; background: #252526; border: 1px solid #454545; z-index: 1000; flex-direction: column; }
+        .menu-item { padding: 8px 15px; cursor: pointer; }
+        .menu-item:hover { background: #094771; }
+
+        .btn { padding: 5px 10px; background: #0e639c; color: white; border: none; cursor: pointer; margin-left: 5px; border-radius: 3px;}
+        .btn-green { background: #4caf50; }
+        .btn-red { background: #f44336; }
+        .btn-outline { background: transparent; border: 1px solid #555; padding: 5px; font-size: 12px; border-radius: 4px; color: #aaa; cursor: pointer; }
+        .btn-outline:hover { background: #444; color: white; }
+
+        .modal { display:none; position:fixed; top:0; left:0; width:100%; height:100%; background:rgba(0,0,0,0.7); justify-content:center; align-items:center; z-index: 2000;}
+        .modal-content { background:#1e1e1e; padding: 20px; width: 600px; border-radius: 5px; max-height: 80vh; overflow-y: auto; }
+
+        .log-entry { background: #2d2d2d; padding: 10px; margin-bottom: 10px; border-radius: 4px; cursor: pointer; }
+        .log-entry:hover { background: #3d3d3d; }
+        .log-details { display: none; background: #000; color: #aaa; padding: 10px; font-family: monospace; white-space: pre-wrap; margin-top: 10px; }
+
+        #toast {
+            visibility: hidden; min-width: 250px; text-align: center; border-radius: 4px; padding: 16px;
+            position: fixed; z-index: 3000; left: 50%; bottom: 30px; transform: translateX(-50%);
+            box-shadow: 0px 4px 10px rgba(0,0,0,0.5); font-size: 15px; color: #fff;
+        }
+        #toast.show { visibility: visible; animation: fadein 0.3s, fadeout 0.3s 2.7s; }
+        @keyframes fadein { from {bottom: 0; opacity: 0;} to {bottom: 30px; opacity: 1;} }
+        @keyframes fadeout { from {bottom: 30px; opacity: 1;} to {bottom: 0; opacity: 0;} }
+    </style>
+</head>
+<body>
+
+    <div id="toast"></div>
+
+    <!-- 1. Авторизация -->
+    <div id="auth-screen" class="screen active-screen">
+        <div class="auth-box" id="login-box">
+            <h3>Вход</h3>
+            <input type="text" id="log-login" placeholder="Логин">
+            <input type="password" id="log-pass" placeholder="Пароль">
+            <button onclick="login()">Войти</button>
+            <a href="#" onclick="toggleAuth()" style="color: #4daafc; font-size: 14px;">Регистрация</a>
+        </div>
+        <div class="auth-box" id="reg-box" style="display: none;">
+            <h3>Регистрация</h3>
+            <input type="text" id="reg-login" placeholder="Логин">
+            <input type="email" id="reg-email" placeholder="Email">
+            <input type="password" id="reg-pass1" placeholder="Пароль">
+            <input type="password" id="reg-pass2" placeholder="Повторите пароль">
+            <button onclick="register()">Зарегистрироваться</button>
+            <a href="#" onclick="toggleAuth()" style="color: #4daafc; font-size: 14px;">Войти</a>
+        </div>
+    </div>
+
+    <!-- 2. Проекты -->
+    <div id="projects-screen" class="screen">
+        <div style="display: flex; justify-content: space-between; align-items: center;">
+            <h2>Мои проекты</h2>
+            <button class="btn btn-red" onclick="logout()">🚪 Выйти из аккаунта</button>
+        </div>
+
+        <button class="btn" onclick="createProject()" style="margin-bottom: 20px; padding: 10px;">+ Новый проект</button>
+        <div id="projects-list-owned"></div>
+        <h2 style="margin-top: 30px;">Доступные мне</h2>
+        <div id="projects-list-shared"></div>
+    </div>
+
+    <!-- 3. IDE -->
+    <div id="ide-screen" class="screen">
+        <div class="top-bar">
+            <div>
+                <button class="btn" onclick="showProjects()">⬅ Назад</button>
+                <span id="current-project-name" style="margin-left: 20px; font-weight: bold; cursor: pointer;" onclick="renameCurrentProject()"></span>
+                <button class="btn" id="btn-members" style="margin-left:10px; background:#666;" onclick="openMembersModal()">👥 Участники</button>
+                <button class="btn" style="margin-left:10px; background:#8e44ad;" onclick="openLogsModal()">📜 История запусков</button>
+            </div>
+            <div>
+                <span id="version-label" style="margin-right: 15px; color: #aaa;">v1</span>
+                <button class="btn btn-green" onclick="pullProject()">⬇ Pull</button>
+                <button class="btn" id="btn-push" onclick="pushProject()">⬆ Push</button>
+
+                <select id="compiler-select" style="margin-left: 20px; padding: 5px;">
+                    <option value="refal5_lambda">Refal-5 Lambda</option>
+                    <option value="refal5_pz">Refal-5 ПЗ (Классический)</option>
+                </select>
+                <button class="btn btn-green" onclick="runProject()" style="font-weight: bold;">▶ Запуск проекта</button>
+            </div>
+        </div>
+
+        <div class="ide-body">
+            <div class="sidebar" id="file-tree" oncontextmenu="showContextMenu(event, 'root', null)"></div>
+            <div class="editor-area">
+                <textarea id="code-editor" disabled oninput="markUnsaved()"></textarea>
+                <div id="terminal" style="height: 150px; background: #000; color: #0f0; font-family: monospace; padding: 10px; overflow-y: auto; border-top: 2px solid #444; white-space: pre-wrap;"></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Контекстное меню -->
+    <div id="context-menu">
+        <div class="menu-item" id="menu-add-file" onclick="addNode(0)">📄 Файл</div>
+        <div class="menu-item" id="menu-add-folder" onclick="addNode(1)">📁 Папка</div>
+        <div class="menu-item" id="menu-rename" onclick="renameNode()">✏ Переименовать</div>
+        <div class="menu-item" id="menu-delete" onclick="deleteNode()" style="color: #f44336;">🗑 Удалить</div>
+    </div>
+
+    <!-- Модалка участников -->
+    <div class="modal" id="members-modal">
+        <div class="modal-content" style="width: 400px;">
+            <h3>Участники проекта</h3>
+            <div style="display:flex; gap:10px; margin-bottom: 20px;">
+                <input type="email" id="invite-email" placeholder="Email участника" style="flex:1; padding:5px;">
+                <select id="invite-role">
+                    <option value="editor">Редактор</option>
+                    <option value="viewer">Наблюдатель</option>
+                </select>
+                <button class="btn" onclick="inviteMember()">Добавить</button>
+            </div>
+            <div id="members-list"></div>
+            <button class="btn btn-red" style="margin-top:20px; width:100%" onclick="closeMembersModal()">Закрыть</button>
+        </div>
+    </div>
+
+    <!-- Модалка истории логов -->
+    <div class="modal" id="logs-modal">
+        <div class="modal-content">
+            <h3>История запусков</h3>
+            <div id="logs-list">Загрузка...</div>
+            <button class="btn btn-red" style="margin-top:20px; width:100%" onclick="closeLogsModal()">Закрыть</button>
+        </div>
+    </div>
+
+    <script>
+        const API = "http://127.0.0.1:8000";
+        let token = localStorage.getItem("token");
+        let currentProjectId = null;
+        let currentProjectNameText = "";
+        let currentRole = 'owner';
+        let projectVersion = 1;
+        let localFiles = [];
+        let currentFileId = null;
+        let contextTarget = null;
+        let expandedFolders = new Set();
+        const roleName = { "owner": "Владелец", "editor": "Редактор", "viewer": "Наблюдатель" };
+
+        const getHeaders = () => ({ "Authorization": `Bearer ${token}` });
+
+        function showToast(message, isError = false) {
+            const toast = document.getElementById("toast");
+            toast.innerText = message;
+            toast.style.backgroundColor = isError ? "#f44336" : "#4caf50";
+            toast.className = "show";
+            setTimeout(() => { toast.className = toast.className.replace("show", ""); }, 3000);
+        }
+
+        if(token) showProjects();
+
+        function toggleAuth() {
+            document.getElementById('login-box').style.display = document.getElementById('login-box').style.display === 'none' ? 'flex' : 'none';
+            document.getElementById('reg-box').style.display = document.getElementById('reg-box').style.display === 'none' ? 'flex' : 'none';
+        }
+
+        function logout() {
+            localStorage.removeItem("token");
+            token = null;
+            showScreen('auth-screen');
+            showToast("Вы вышли из аккаунта");
+        }
+
+        async function register() {
+            const res = await fetch(`${API}/register`, {
+                method: "POST", headers: {"Content-Type": "application/json"},
+                body: JSON.stringify({
+                    login: document.getElementById('reg-login').value,
+                    email: document.getElementById('reg-email').value,
+                    password: document.getElementById('reg-pass1').value
+                })
+            });
+            if(res.ok) { showToast("Успешная регистрация! Теперь войдите."); toggleAuth(); }
+            else showToast((await res.json()).detail, true);
+        }
+
+        async function login() {
+            const form = new URLSearchParams();
+            form.append("username", document.getElementById('log-login').value);
+            form.append("password", document.getElementById('log-pass').value);
+            const res = await fetch(`${API}/login`, { method: "POST", body: form });
+            if(res.ok) {
+                token = (await res.json()).access_token;
+                localStorage.setItem("token", token);
+                showProjects();
+                showToast("Вход выполнен");
+            } else showToast("Неверный логин или пароль", true);
+        }
+
+        function showScreen(id) {
+            document.querySelectorAll('.screen').forEach(s => s.classList.remove('active-screen'));
+            document.getElementById(id).classList.add('active-screen');
+        }
+
+        async function showProjects() {
+            showScreen('projects-screen');
+            const res = await fetch(`${API}/api/projects`, {headers: getHeaders()});
+
+            if(res.status === 401) { logout(); return; }
+
+            const data = await res.json();
+            const render = (arr) => arr.map(p => `
+                <div class="project-card" onclick="openProject(${p.projectId}, '${p.projectName}', '${p.role}')">
+                    <span style="display:flex; align-items:center;">
+                        📁 ${p.projectName}
+                        <span class="role-badge ${p.role}">${roleName[p.role]}</span>
+                    </span>
+                    ${p.role !== 'viewer' ? `<button class="btn-outline" title="Переименовать" onclick="event.stopPropagation(); renameProjectFromDashboard(${p.projectId}, '${p.projectName}')">✏️ Переименовать</button>` : ''}
+                </div>`).join("");
+
+            document.getElementById('projects-list-owned').innerHTML = render(data.owned);
+            document.getElementById('projects-list-shared').innerHTML = render(data.shared) || "Нет доступных проектов";
+        }
+
+        async function renameProjectFromDashboard(id, oldName) {
+            const newName = prompt("Введите новое имя проекта:", oldName);
+            if (newName && newName.trim() !== "" && newName !== oldName) {
+                const res = await fetch(`${API}/api/projects/${id}?new_name=${encodeURIComponent(newName)}`, { method: "PUT", headers: getHeaders() });
+                if (res.ok) { showToast("Проект переименован!"); showProjects(); }
+            }
+        }
+
+        async function renameCurrentProject() {
+            if (currentRole === 'viewer') return;
+            const newName = prompt("Новое имя проекта:", currentProjectNameText);
+            if (newName && newName.trim() !== "" && newName !== currentProjectNameText) {
+                const res = await fetch(`${API}/api/projects/${currentProjectId}?new_name=${encodeURIComponent(newName)}`, { method: "PUT", headers: getHeaders() });
+                if (res.ok) {
+                    currentProjectNameText = newName;
+                    updateProjectNameUI();
+                    showToast("Проект переименован!");
+                }
+            }
+        }
+
+        function updateProjectNameUI() {
+            const titleEl = document.getElementById('current-project-name');
+            titleEl.innerHTML = `${currentProjectNameText} <span class="role-badge ${currentRole}">${roleName[currentRole]}</span>`;
+            if (currentRole !== 'viewer') {
+                titleEl.style.cursor = 'pointer'; titleEl.style.borderBottom = '1px dashed #aaa';
+            } else {
+                titleEl.style.cursor = 'default'; titleEl.style.borderBottom = 'none';
+            }
+        }
+
+        async function createProject() {
+            const name = prompt("Название проекта:");
+            if(name) {
+                await fetch(`${API}/api/projects?name=${name}`, {method: "POST", headers: getHeaders()});
+                showProjects();
+                showToast("Проект создан!");
+            }
+        }
+
+        async function openProject(id, name, role) {
+            currentProjectId = id; currentRole = role; currentProjectNameText = name; currentFileId = null;
+            updateProjectNameUI();
+            document.getElementById('btn-push').style.display = (role === 'viewer') ? 'none' : 'inline-block';
+            document.getElementById('btn-members').style.display = (role === 'owner') ? 'inline-block' : 'none';
+            document.getElementById('code-editor').value = ""; document.getElementById('code-editor').disabled = true;
+            document.getElementById('terminal').innerText = "";
+            showScreen('ide-screen');
+            await pullProject();
+        }
+
+        async function pullProject() {
+            const res = await fetch(`${API}/api/projects/${currentProjectId}/pull`, {headers: getHeaders()});
+            if(!res.ok) return showToast("Ошибка получения данных", true);
+            const data = await res.json();
+            projectVersion = data.version; localFiles = data.files;
+            document.getElementById('version-label').innerText = `v${projectVersion}`; document.getElementById('version-label').style.color = "#aaa";
+            if(currentFileId) {
+                const f = localFiles.find(x => x.fileId === currentFileId);
+                document.getElementById('code-editor').value = f ? f.content : "";
+            }
+            renderTree();
+        }
+
+        function markUnsaved() {
+            document.getElementById('version-label').style.color = "#ff9800";
+            if(currentFileId) {
+                const f = localFiles.find(x => x.fileId === currentFileId);
+                if(f) f.content = document.getElementById('code-editor').value;
+            }
+        }
+
+        async function pushProject(silent = false) {
+            if (currentRole === 'viewer') return;
+            const filesPayload = {};
+            localFiles.forEach(f => { if(f.is_folder === 0) filesPayload[f.fileId] = f.content || ""; });
+            const res = await fetch(`${API}/api/projects/${currentProjectId}/push`, {
+                method: "POST", headers: { ...getHeaders(), "Content-Type": "application/json" },
+                body: JSON.stringify({ version: projectVersion, files: filesPayload })
+            });
+            if(res.ok) {
+                projectVersion = (await res.json()).new_version;
+                document.getElementById('version-label').innerText = `v${projectVersion}`; document.getElementById('version-label').style.color = "#aaa";
+                if (!silent) showToast("Успешно сохранено на сервере!");
+            } else {
+                showToast((await res.json()).detail, true); throw new Error("Push conflict");
+            }
+        }
+
+        function renderTree() {
+            const tree = document.getElementById('file-tree');
+            let html = `<div class="tree-item" oncontextmenu="showContextMenu(event, 'root', null)"><b>📦 ${currentProjectNameText}</b></div>`;
+            const fileMap = {}; localFiles.forEach(f => fileMap[f.fileId] = {...f, children: []});
+            const roots = []; localFiles.forEach(f => {
+                if(f.parent_id && fileMap[f.parent_id]) fileMap[f.parent_id].children.push(fileMap[f.fileId]); else roots.push(fileMap[f.fileId]);
+            });
+            function build(nodes, level) {
+                let res = '';
+                nodes.forEach(n => {
+                    const isExp = expandedFolders.has(n.fileId);
+                    const icon = n.is_folder ? (isExp ? "📂" : "📁") : "📄";
+                    const sel = (currentFileId === n.fileId) ? 'selected' : '';
+                    res += `<div class="tree-item ${sel}" style="padding-left: ${level*15+10}px"
+                            onclick="clickNode(${n.fileId}, ${n.is_folder})"
+                            oncontextmenu="showContextMenu(event, '${n.is_folder ? 'folder':'file'}', ${n.fileId})">
+                            ${icon} ${n.fileName}</div>`;
+                    if(n.is_folder && isExp) res += build(n.children, level+1);
+                });
+                return res;
+            }
+            tree.innerHTML = html + build(roots, 1);
+        }
+
+        function clickNode(id, is_folder) {
+            if(is_folder) {
+                expandedFolders.has(id) ? expandedFolders.delete(id) : expandedFolders.add(id); renderTree();
+            } else {
+                currentFileId = id; const f = localFiles.find(x => x.fileId === id);
+                document.getElementById('code-editor').disabled = false; document.getElementById('code-editor').value = f.content || "";
+                renderTree();
+            }
+        }
+
+        function showContextMenu(e, type, id) {
+            if (currentRole === 'viewer') return;
+            e.preventDefault(); e.stopPropagation(); contextTarget = {type, id};
+            const m = document.getElementById('context-menu');
+            m.style.display = 'flex'; m.style.left = e.pageX + 'px'; m.style.top = e.pageY + 'px';
+            document.getElementById('menu-add-file').style.display = type==='file' ? 'none':'block';
+            document.getElementById('menu-add-folder').style.display = type==='file' ? 'none':'block';
+            document.getElementById('menu-rename').style.display = type==='root' ? 'none':'block';
+            document.getElementById('menu-delete').style.display = type==='root' ? 'none':'block';
+        }
+        document.addEventListener('click', () => document.getElementById('context-menu').style.display='none');
+
+        async function addNode(is_folder) {
+            const name = prompt("Имя (главный файл назовите main.ref):"); if(!name) return;
+            let url = `${API}/api/files?proj_id=${currentProjectId}&name=${name}&is_folder=${is_folder}`;
+            if(contextTarget.type === 'folder') url += `&parent_id=${contextTarget.id}`;
+            const res = await fetch(url, {method: "POST", headers: getHeaders()});
+            if(res.ok) { if(contextTarget.type === 'folder') expandedFolders.add(contextTarget.id); await pullProject(); }
+        }
+
+        async function renameNode() {
+            const f = localFiles.find(x => x.fileId === contextTarget.id);
+            const newName = prompt("Введите новое имя:", f ? f.fileName : "");
+            if (newName && newName.trim() !== "" && newName !== f.fileName) {
+                const res = await fetch(`${API}/api/files/${contextTarget.id}?new_name=${encodeURIComponent(newName)}`, { method: "PUT", headers: getHeaders() });
+                if(res.ok) { await pullProject(); showToast("Переименовано успешно"); } else showToast((await res.json()).detail, true);
+            }
+        }
+
+        async function deleteNode() {
+            if(confirm("Вы уверены, что хотите удалить?")) {
+                await fetch(`${API}/api/files/${contextTarget.id}`, {method: "DELETE", headers: getHeaders()}); await pullProject();
+            }
+        }
+
+        async function runProject() {
+            const term = document.getElementById('terminal');
+            term.style.color = "#fff"; term.innerText = "Сборка проекта в Docker...";
+
+            if (currentRole !== 'viewer') { try { await pushProject(true); } catch (e) { console.warn("Фоновый пуш не удался."); } }
+
+            const runFiles = {};
+            const getPath = (f) => {
+                if(!f.parent_id) return f.fileName;
+                const parent = localFiles.find(x => x.fileId === f.parent_id); return parent ? getPath(parent) + '/' + f.fileName : f.fileName;
+            };
+            localFiles.forEach(f => { if(f.is_folder === 0) runFiles[getPath(f)] = f.content || ""; });
+
+            const res = await fetch(`${API}/api/projects/${currentProjectId}/run`, {
+                method: "POST", headers: { ...getHeaders(), "Content-Type": "application/json" },
+                body: JSON.stringify({ compiler: document.getElementById('compiler-select').value, files: runFiles })
+            });
+
+            const data = await res.json();
+            term.style.color = data.status === 0 ? "#0f0" : "#f44336";
+            if (data.stderr && data.stderr.trim() !== "") { term.innerText = "ОШИБКА:\n" + data.stderr + "\n\n" + data.stdout; }
+            else { term.innerText = data.stdout || "Успешно (нет вывода)"; }
+        }
+
+        async function openMembersModal() {
+            document.getElementById('members-modal').style.display = 'flex';
+            const res = await fetch(`${API}/api/projects/${currentProjectId}/members`, {headers: getHeaders()});
+            if(res.ok) {
+                document.getElementById('members-list').innerHTML = (await res.json()).map(m => {
+                    // Если мы владелец, показываем выпадающий список для смены роли
+                    let roleControl = `<span style="color:#aaa;">(${roleName[m.role]})</span>`;
+                    if (currentRole === 'owner') {
+                        roleControl = `
+                            <select style="background: #333; color: white; border: 1px solid #555; padding: 2px; border-radius: 3px; margin-left: 10px;"
+                                    onchange="changeMemberRole('${m.userEmail}', this.value)">
+                                <option value="editor" ${m.role === 'editor' ? 'selected' : ''}>Редактор</option>
+                                <option value="viewer" ${m.role === 'viewer' ? 'selected' : ''}>Наблюдатель</option>
+                            </select>
+                        `;
+                    }
+
+                    return `
+                    <div style="display:flex; justify-content:space-between; margin-bottom:5px; padding: 5px; background: #2d2d2d; border-radius: 4px; align-items:center;">
+                        <span>${m.userEmail} ${roleControl}</span>
+                        ${currentRole === 'owner' ? `<button class="btn btn-red" onclick="removeMember('${m.userEmail}')">Удалить</button>` : ''}
+                    </div>`;
+                }).join("");
+            }
+        }
+
+        async function changeMemberRole(email, newRole) {
+            const res = await fetch(`${API}/api/projects/${currentProjectId}/members/${email}?role=${newRole}`, {
+                method: "PUT", headers: getHeaders()
+            });
+            if(res.ok) {
+                showToast("Роль участника обновлена!");
+            } else {
+                showToast((await res.json()).detail, true);
+                openMembersModal(); // Перезагрузить список при ошибке, чтобы вернуть селект назад
+            }
+        }
+        function closeMembersModal() { document.getElementById('members-modal').style.display = 'none'; }
+        async function inviteMember() {
+            const email = document.getElementById('invite-email').value; const role = document.getElementById('invite-role').value;
+            const res = await fetch(`${API}/api/projects/${currentProjectId}/members?email=${email}&role=${role}`, { method: "POST", headers: getHeaders() });
+            if(res.ok) { showToast("Участник добавлен!"); openMembersModal(); } else showToast((await res.json()).detail, true);
+        }
+        async function removeMember(email) {
+            if(await fetch(`${API}/api/projects/${currentProjectId}/members/${email}`, { method: "DELETE", headers: getHeaders() }).then(r=>r.ok)) openMembersModal();
+        }
+
+        // --- ИСТОРИЯ ЗАПУСКОВ ---
+        async function openLogsModal() {
+            document.getElementById('logs-modal').style.display = 'flex';
+            document.getElementById('logs-list').innerHTML = "Загрузка..."; // Сброс при каждом открытии
+
+            const res = await fetch(`${API}/api/projects/${currentProjectId}/logs`, {headers: getHeaders()});
+
+            if (res.ok) {
+                const logs = await res.json();
+                if (logs.length === 0) {
+                    document.getElementById('logs-list').innerHTML = "<p>Истории пока нет. Нажмите «Запуск проекта», чтобы здесь появился лог.</p>";
+                    return;
+                }
+
+                document.getElementById('logs-list').innerHTML = logs.map(l => `
+                    <div class="log-entry" onclick="toggleLogDetail(${l.logId})">
+                        <div style="display:flex; justify-content:space-between;">
+                            <span>🕒 ${l.date} <span style="color:#aaa;">(Версия ${l.versionNumber})</span></span>
+                            <span class="role-badge ${l.status === 0 ? 'success' : 'error'}">${l.status === 0 ? 'Успех' : 'Ошибка'}</span>
+                        </div>
+                        <div class="log-details" id="log-detail-${l.logId}">
+                            ${l.stderr ? 'ОШИБКА:\n' + l.stderr + '\n\n' : ''}
+                            ${l.stdout ? 'ВЫВОД:\n' + l.stdout : 'Нет вывода'}
+                        </div>
+                    </div>
+                `).join("");
+            } else {
+                document.getElementById('logs-list').innerHTML = "<p style='color:#f44336;'>Произошла ошибка при загрузке истории сервера.</p>";
+            }
+        }
+        function closeLogsModal() { document.getElementById('logs-modal').style.display = 'none'; }
+
+        function toggleLogDetail(id) {
+            const el = document.getElementById(`log-detail-${id}`);
+            el.style.display = (el.style.display === 'block') ? 'none' : 'block';
+        }
+    </script>
+</body>
+</html>
