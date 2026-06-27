@@ -47,6 +47,11 @@
         .log-entry:hover { background: #3d3d3d; }
         .log-details { display: none; background: #000; color: #aaa; padding: 10px; font-family: monospace; white-space: pre-wrap; margin-top: 10px; }
 
+        /* Стили для окна отката версий */
+        .version-entry { background: #2d2d2d; padding: 10px; margin-bottom: 10px; border-radius: 4px; display: flex; justify-content: space-between; align-items: center; }
+        .version-entry:hover { background: #3d3d3d; }
+        .version-info { display: flex; flex-direction: column; gap: 5px; }
+
         #toast {
             visibility: hidden; min-width: 250px; text-align: center; border-radius: 4px; padding: 16px;
             position: fixed; z-index: 3000; left: 50%; bottom: 30px; transform: translateX(-50%);
@@ -104,7 +109,10 @@
                 <button class="btn" style="margin-left:10px; background:#8e44ad;" onclick="openLogsModal()">📜 История запусков</button>
             </div>
             <div>
-                <span id="version-label" style="margin-right: 15px; color: #aaa;">v1</span>
+                <span id="version-label" style="margin-right: 15px; color: #aaa;" title="Текущая версия. Оранжевый цвет — есть несохраненные локальные изменения.">v1</span>
+
+                <button class="btn btn-outline" id="btn-rollback" onclick="openRollbackModal()" style="border-color: #ff9800; color: #ff9800; margin-right: 10px;">⏪ Откат</button>
+
                 <button class="btn btn-green" onclick="pullProject()">⬇ Pull</button>
                 <button class="btn" id="btn-push" onclick="pushProject()">⬆ Push</button>
 
@@ -159,6 +167,16 @@
         </div>
     </div>
 
+    <!-- Модалка отката версий -->
+    <div class="modal" id="rollback-modal">
+        <div class="modal-content" style="width: 500px;">
+            <h3>История версий (Откат)</h3>
+            <p style="color: #aaa; font-size: 13px;">Выберите версию для отката проекта. Это создаст новый коммит поверх текущего состояния.</p>
+            <div id="versions-list" style="margin-top: 15px; max-height: 400px; overflow-y: auto;">Загрузка...</div>
+            <button class="btn btn-red" style="margin-top:20px; width:100%" onclick="closeRollbackModal()">Закрыть</button>
+        </div>
+    </div>
+
     <script>
         const API = "http://127.0.0.1:8000";
         let token = localStorage.getItem("token");
@@ -170,6 +188,7 @@
         let currentFileId = null;
         let contextTarget = null;
         let expandedFolders = new Set();
+        let hasUnsavedChanges = false;
         const roleName = { "owner": "Владелец", "editor": "Редактор", "viewer": "Наблюдатель" };
 
         const getHeaders = () => ({ "Authorization": `Bearer ${token}` });
@@ -290,20 +309,52 @@
         async function openProject(id, name, role) {
             currentProjectId = id; currentRole = role; currentProjectNameText = name; currentFileId = null;
             updateProjectNameUI();
+
             document.getElementById('btn-push').style.display = (role === 'viewer') ? 'none' : 'inline-block';
+            document.getElementById('btn-rollback').style.display = (role === 'viewer') ? 'none' : 'inline-block';
             document.getElementById('btn-members').style.display = (role === 'owner') ? 'inline-block' : 'none';
+
             document.getElementById('code-editor').value = ""; document.getElementById('code-editor').disabled = true;
             document.getElementById('terminal').innerText = "";
             showScreen('ide-screen');
+            projectVersion = 1;
+            localFiles = [];
+            hasUnsavedChanges = false;
             await pullProject();
         }
 
         async function pullProject() {
-            const res = await fetch(`${API}/api/projects/${currentProjectId}/pull`, {headers: getHeaders()});
-            if(!res.ok) return showToast("Ошибка получения данных", true);
+            const filesPayload = {};
+            localFiles.forEach(f => { if(f.is_folder === 0) filesPayload[f.fileId] = f.content || ""; });
+
+            const res = await fetch(`${API}/api/projects/${currentProjectId}/pull`, {
+                method: "POST", headers: { ...getHeaders(), "Content-Type": "application/json" },
+                body: JSON.stringify({ version: projectVersion, files: filesPayload })
+            });
+
+            if(!res.ok) return showToast("Ошибка получения данных при Pull", true);
+
             const data = await res.json();
-            projectVersion = data.version; localFiles = data.files;
-            document.getElementById('version-label').innerText = `v${projectVersion}`; document.getElementById('version-label').style.color = "#aaa";
+            const oldLocalFiles = [...localFiles];
+            projectVersion = data.version;
+
+            localFiles = data.files.map(serverFile => {
+                const localFile = oldLocalFiles.find(f => f.fileId === serverFile.fileId);
+                if (hasUnsavedChanges && localFile && localFile.content !== undefined && serverFile.is_folder === 0) {
+                    return { ...serverFile, content: localFile.content };
+                }
+                return serverFile;
+            });
+
+            checkUnsavedState(data.files);
+
+            // Уведомление о конфликте файлов для тестов
+            if (data.files.some(f => f.fileName.endsWith('.new'))) {
+                showToast("Конфликт! Измененные версии с сервера сохранены как .new", true);
+            }
+
+            document.getElementById('version-label').innerText = `v${projectVersion}`;
+
             if(currentFileId) {
                 const f = localFiles.find(x => x.fileId === currentFileId);
                 document.getElementById('code-editor').value = f ? f.content : "";
@@ -311,7 +362,18 @@
             renderTree();
         }
 
+        function checkUnsavedState(serverFilesList) {
+            hasUnsavedChanges = false;
+            localFiles.forEach(lf => {
+                const sf = serverFilesList.find(x => x.fileId === lf.fileId);
+                if (sf && lf.content !== sf.content) hasUnsavedChanges = true;
+            });
+            document.getElementById('version-label').style.color = hasUnsavedChanges ? "#ff9800" : "#aaa";
+        }
+
         function markUnsaved() {
+            if (currentRole === 'viewer') return;
+            hasUnsavedChanges = true;
             document.getElementById('version-label').style.color = "#ff9800";
             if(currentFileId) {
                 const f = localFiles.find(x => x.fileId === currentFileId);
@@ -319,20 +381,36 @@
             }
         }
 
-        async function pushProject(silent = false) {
+        async function pushProject(silent = false, autoMsg = null) {
             if (currentRole === 'viewer') return;
+
+            let commitMessage = "Push update";
+            if (autoMsg) {
+                commitMessage = autoMsg;
+            } else if (!silent) {
+                const msg = prompt("Введите комментарий к коммиту (оставьте пустым для комментария по умолчанию):", "");
+                if (msg === null) return;
+                if (msg.trim() !== "") commitMessage = msg.trim();
+            }
+
             const filesPayload = {};
             localFiles.forEach(f => { if(f.is_folder === 0) filesPayload[f.fileId] = f.content || ""; });
+
             const res = await fetch(`${API}/api/projects/${currentProjectId}/push`, {
                 method: "POST", headers: { ...getHeaders(), "Content-Type": "application/json" },
-                body: JSON.stringify({ version: projectVersion, files: filesPayload })
+                body: JSON.stringify({ version: projectVersion, files: filesPayload, commit_message: commitMessage })
             });
+
             if(res.ok) {
                 projectVersion = (await res.json()).new_version;
-                document.getElementById('version-label').innerText = `v${projectVersion}`; document.getElementById('version-label').style.color = "#aaa";
+                document.getElementById('version-label').innerText = `v${projectVersion}`;
+                document.getElementById('version-label').style.color = "#aaa";
+                hasUnsavedChanges = false;
                 if (!silent) showToast("Успешно сохранено на сервере!");
             } else {
-                showToast((await res.json()).detail, true); throw new Error("Push conflict");
+                const errorData = await res.json();
+                showToast(errorData.detail || "Конфликт! Ваша версия устарела. Сначала сделайте Pull.", true);
+                throw new Error("Push conflict");
             }
         }
 
@@ -347,9 +425,10 @@
                 let res = '';
                 nodes.forEach(n => {
                     const isExp = expandedFolders.has(n.fileId);
-                    const icon = n.is_folder ? (isExp ? "📂" : "📁") : "📄";
+                    const isNew = n.fileName.endsWith('.new');
+                    const icon = n.is_folder ? (isExp ? "📂" : "📁") : (isNew ? "⚠️" : "📄");
                     const sel = (currentFileId === n.fileId) ? 'selected' : '';
-                    res += `<div class="tree-item ${sel}" style="padding-left: ${level*15+10}px"
+                    res += `<div class="tree-item ${sel}" style="padding-left: ${level*15+10}px; ${isNew ? 'color:#ff9800;' : ''}"
                             onclick="clickNode(${n.fileId}, ${n.is_folder})"
                             oncontextmenu="showContextMenu(event, '${n.is_folder ? 'folder':'file'}', ${n.fileId})">
                             ${icon} ${n.fileName}</div>`;
@@ -365,7 +444,8 @@
                 expandedFolders.has(id) ? expandedFolders.delete(id) : expandedFolders.add(id); renderTree();
             } else {
                 currentFileId = id; const f = localFiles.find(x => x.fileId === id);
-                document.getElementById('code-editor').disabled = false; document.getElementById('code-editor').value = f.content || "";
+                document.getElementById('code-editor').disabled = (currentRole === 'viewer');
+                document.getElementById('code-editor').value = f.content || "";
                 renderTree();
             }
         }
@@ -409,14 +489,25 @@
             const term = document.getElementById('terminal');
             term.style.color = "#fff"; term.innerText = "Сборка проекта в Docker...";
 
-            if (currentRole !== 'viewer') { try { await pushProject(true); } catch (e) { console.warn("Фоновый пуш не удался."); } }
+            if (currentRole !== 'viewer') {
+                try {
+                    await pushProject(true);
+                } catch (e) {
+                    term.style.color = "#f44336";
+                    term.innerText = "ОШИБКА: Невозможно запустить, так как не удалось сохранить файлы (конфликт версий). Сделайте Pull.";
+                    return;
+                }
+            }
 
             const runFiles = {};
             const getPath = (f) => {
                 if(!f.parent_id) return f.fileName;
-                const parent = localFiles.find(x => x.fileId === f.parent_id); return parent ? getPath(parent) + '/' + f.fileName : f.fileName;
+                const parent = localFiles.find(x => x.fileId === f.parent_id);
+                return parent ? getPath(parent) + '/' + f.fileName : f.fileName;
             };
-            localFiles.forEach(f => { if(f.is_folder === 0) runFiles[getPath(f)] = f.content || ""; });
+            localFiles.forEach(f => {
+                if(f.is_folder === 0 && !f.fileName.endsWith('.new')) runFiles[getPath(f)] = f.content || "";
+            });
 
             const res = await fetch(`${API}/api/projects/${currentProjectId}/run`, {
                 method: "POST", headers: { ...getHeaders(), "Content-Type": "application/json" },
@@ -425,8 +516,14 @@
 
             const data = await res.json();
             term.style.color = data.status === 0 ? "#0f0" : "#f44336";
-            if (data.stderr && data.stderr.trim() !== "") { term.innerText = "ОШИБКА:\n" + data.stderr + "\n\n" + data.stdout; }
-            else { term.innerText = data.stdout || "Успешно (нет вывода)"; }
+
+            if (data.stderr && data.stderr.trim() !== "") {
+                term.innerText = "ОШИБКА:\n" + data.stderr + "\n\n" + data.stdout;
+            } else {
+                term.innerText = data.stdout || "Успешно (нет вывода)";
+            }
+
+            await pullProject();
         }
 
         async function openMembersModal() {
@@ -434,7 +531,6 @@
             const res = await fetch(`${API}/api/projects/${currentProjectId}/members`, {headers: getHeaders()});
             if(res.ok) {
                 document.getElementById('members-list').innerHTML = (await res.json()).map(m => {
-                    // Если мы владелец, показываем выпадающий список для смены роли
                     let roleControl = `<span style="color:#aaa;">(${roleName[m.role]})</span>`;
                     if (currentRole === 'owner') {
                         roleControl = `
@@ -463,15 +559,17 @@
                 showToast("Роль участника обновлена!");
             } else {
                 showToast((await res.json()).detail, true);
-                openMembersModal(); // Перезагрузить список при ошибке, чтобы вернуть селект назад
+                openMembersModal();
             }
         }
         function closeMembersModal() { document.getElementById('members-modal').style.display = 'none'; }
+
         async function inviteMember() {
             const email = document.getElementById('invite-email').value; const role = document.getElementById('invite-role').value;
             const res = await fetch(`${API}/api/projects/${currentProjectId}/members?email=${email}&role=${role}`, { method: "POST", headers: getHeaders() });
             if(res.ok) { showToast("Участник добавлен!"); openMembersModal(); } else showToast((await res.json()).detail, true);
         }
+
         async function removeMember(email) {
             if(await fetch(`${API}/api/projects/${currentProjectId}/members/${email}`, { method: "DELETE", headers: getHeaders() }).then(r=>r.ok)) openMembersModal();
         }
@@ -479,7 +577,7 @@
         // --- ИСТОРИЯ ЗАПУСКОВ ---
         async function openLogsModal() {
             document.getElementById('logs-modal').style.display = 'flex';
-            document.getElementById('logs-list').innerHTML = "Загрузка..."; // Сброс при каждом открытии
+            document.getElementById('logs-list').innerHTML = "Загрузка...";
 
             const res = await fetch(`${API}/api/projects/${currentProjectId}/logs`, {headers: getHeaders()});
 
@@ -511,6 +609,65 @@
         function toggleLogDetail(id) {
             const el = document.getElementById(`log-detail-${id}`);
             el.style.display = (el.style.display === 'block') ? 'none' : 'block';
+        }
+
+        // --- ОКНО ОТКАТА ВЕРСИЙ ---
+        async function openRollbackModal() {
+            if (currentRole === 'viewer') return;
+            document.getElementById('rollback-modal').style.display = 'flex';
+            document.getElementById('versions-list').innerHTML = "Загрузка...";
+
+            const res = await fetch(`${API}/api/projects/${currentProjectId}/versions`, {headers: getHeaders()});
+            if (res.ok) {
+                const versions = await res.json();
+                document.getElementById('versions-list').innerHTML = versions.map(v => `
+                    <div class="version-entry">
+                        <div class="version-info">
+                            <span><strong>Версия ${v.versionNumber}</strong> <span style="color:#aaa; font-size:12px;">(${v.date})</span></span>
+                            <span style="color: #4daafc; font-size: 14px;">${v.commitDescription}</span>
+                        </div>
+                        <button class="btn btn-outline" onclick="rollbackToVersion(${v.versionNumber})">Откатить код</button>
+                    </div>
+                `).join("");
+            } else {
+                document.getElementById('versions-list').innerHTML = "<span style='color:red;'>Ошибка загрузки версий</span>";
+            }
+        }
+        function closeRollbackModal() { document.getElementById('rollback-modal').style.display = 'none'; }
+
+        async function rollbackToVersion(vNum) {
+            if(confirm(`Вы уверены, что хотите откатить код до версии ${vNum}? Это удалит текущие несохраненные изменения и создаст новый коммит.`)) {
+                const res = await fetch(`${API}/api/projects/${currentProjectId}/versions/${vNum}`, {headers: getHeaders()});
+                if(res.ok) {
+                    const data = await res.json();
+                    const state = data.state;
+
+                    localFiles.forEach(f => {
+                        if (f.is_folder === 0 && state[f.fileId] !== undefined) {
+                            f.content = state[f.fileId];
+                        }
+                    });
+
+                    if (currentFileId) {
+                        const cur = localFiles.find(x => x.fileId === currentFileId);
+                        if (cur) document.getElementById('code-editor').value = cur.content;
+                    }
+
+                    closeLogsModal();
+                    closeRollbackModal();
+
+                    try {
+                        await pushProject(true, `Откат к версии ${vNum}`);
+                        showToast(`Успешный откат! Создана новая версия.`);
+                        await pullProject();
+                    } catch (e) {
+                        showToast("Ошибка при фиксации отката на сервере", true);
+                    }
+
+                } else {
+                    showToast("Не удалось загрузить состояние для этой версии", true);
+                }
+            }
         }
     </script>
 </body>

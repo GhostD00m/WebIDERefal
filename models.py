@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, String, DateTime, ForeignKey, Text
+from sqlalchemy import Column, Integer, String, DateTime, ForeignKey, Text, JSON
 from sqlalchemy.orm import relationship
 import datetime
 from database import Base
@@ -39,7 +39,6 @@ class File(Base):
     parent_id = Column(Integer, ForeignKey("files.fileId", ondelete="CASCADE"), nullable=True)
     content = Column(Text, default="")
 
-
 class Version(Base):
     __tablename__ = "versions"
     versionId = Column(Integer, primary_key=True, autoincrement=True)
@@ -47,6 +46,7 @@ class Version(Base):
     versionNumber = Column(Integer, nullable=False)
     timestamp = Column(DateTime, default=datetime.datetime.utcnow)
     commitDescription = Column(String, nullable=False, default="Run execution")
+    projectState = Column(JSON, default={}) 
 
 class Log(Base):
     __tablename__ = "logs"

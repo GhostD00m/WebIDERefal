@@ -12,11 +12,9 @@ def check_user_access(db: Session, login: str, project_id: int) -> bool:
     if not project:
         return False
 
-    # 1. Если проект принадлежит самому пользователю
     if project.nsName == login:
         return True
 
-    # 2. Если проект принадлежит группе, проверяем, состоит ли пользователь в ней
     role = db.query(models.Role).filter(
         models.Role.login == login,
         models.Role.groupName == project.nsName
@@ -50,7 +48,6 @@ def commit_new_version(db: Session, project_id: int, commit_desc: str, files_dat
     db.add(new_version)
     db.flush()
 
-    # Сохраняем контент файлов
     for f_id, code_text in files_data.items():
         content = models.FileContent(
             fileId=f_id,
